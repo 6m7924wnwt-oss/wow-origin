@@ -48,14 +48,22 @@ jobs:
             fi
           done < <(git ls-tree -r -z --name-only "$PREV")
 
-          # 强制保护：这些文件即使上游也有同名文件，也必须保留我们自己的版本
-          # 尤其是本文件，否则同步一次就把自己换回上游那个会删音源的旧版
-          for p in .github/workflows/sync-upstream.yml .github/workflows/deploy.yml; do
-            if git cat-file -e "$PREV:$p" 2>/dev/null; then
-              git checkout "$PREV" -- "$p"
-              RESTORED=$((RESTORED+1))
+          # 工作流目录整体保留 fork 版本：Actions 自带 GITHUB_TOKEN 没有 workflows 权限，
+          # 同步提交只要包含 .github/workflows 变更就会被拒（refusing to allow a GitHub App
+          # to create or update workflow ... without workflows permission）。
+          # 上游 workflow 主要用于桌面端/macOS 构建，Cloudflare 部署只依赖 deploy.yml，
+          # 因此整个 .github/workflows 都不跟随上游，避免推送被拒。
+          while IFS= read -r -d '' p; do
+            git checkout "$PREV" -- "$p"
+            RESTORED=$((RESTORED+1))
+          done < <(git ls-tree -r -z --name-only "$PREV" -- .github/workflows)
+          # 上游新增、fork 没有的工作流文件也要从提交中剔除
+          while IFS= read -r -d '' p; do
+            if ! git cat-file -e "$PREV:$p" 2>/dev/null; then
+              git rm -q --cached --ignore-unmatch "$p"
+              rm -f "$p"
             fi
-          done
+          done < <(git ls-tree -r -z --name-only FETCH_HEAD -- .github/workflows)
 
           AFTER=$(git ls-files public | grep -c '\.js$' || true)
           echo "保留本地独有文件 ${RESTORED} 个；public/ 音源 ${BEFORE} → ${AFTER}" >> "$GITHUB_STEP_SUMMARY"
