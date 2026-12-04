@@ -26,20 +26,23 @@ module.exports = async (query, request) => {
     const dailyRecommend = vCard.find(card => card.title === '每日30首')
     const tid = dailyRecommend?.id
 
-
     if (!tid) {
       throw new Error('Invalid response structure: unable to extract recommendation id')
     }
 
-    const recommendList = await getPlaylist({
-      id: tid,
-      uin: query.uin,
-      qm_keyst: query.qm_keyst
-    },
-    request
-  )
+    let best = null
+    const candidates = [tid].concat(vCard.map((c) => c.id).filter((x) => x && x !== tid)).slice(0, 4)
+    for (const cid of candidates) {
+      try {
+        const r = await getPlaylist({ id: cid, uin: query.uin, qm_keyst: query.qm_keyst, limit: 100, offset: 0 }, request)
+        const pl = r.playlist || {}
+        const n = (pl.tracks || []).length
+        if (!best || n > best.n) best = { n, pl }
+      } catch (e) {}
+    }
+    if (!best) throw new Error('Invalid response structure: unable to extract recommendation id')
 
-    return formatRecommendSongs(recommendList.playlist)
+    return formatRecommendSongs(best.pl)
   } catch(error) {
     throw error
   }
