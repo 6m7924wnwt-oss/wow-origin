@@ -353,6 +353,46 @@ class MultiPlatformServer {
         else res.destroy(error as Error);
       }
     });
+    // QQ 每日推荐健康自检：在 SDK 的 /v1/status 响应上追加 dailyDebug/dailyHealth（只读内存日志，不改变原响应结构）
+    this.app!.use((req: Request, res: Response, next: NextFunction) => {
+      const pathOnly = req.originalUrl.split('?')[0];
+      if (req.method !== 'GET' || pathOnly !== '/v1/status') {
+        next();
+        return;
+      }
+      const originalJson = res.json.bind(res);
+      res.json = ((body: any) => {
+        try {
+          if (body && typeof body === 'object' && !Array.isArray(body)) {
+            const g = globalThis as any;
+            const log: any[] = (g.__dailyLog || []).slice(-30);
+            const lastOk = [...log].reverse().find((x) => x.ok);
+            const lastErr = [...log].reverse().find((x) => !x.ok);
+            const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+            const todayLog = log.filter((x) => x.day === today);
+            const lastToday = todayLog[todayLog.length - 1];
+            body.dailyDebug = (g.__dailyDebug || []).slice(-8);
+            body.dailyHealth = {
+              today,
+              todayOk: lastToday ? lastToday.ok : null,
+              todayCount: lastToday ? lastToday.out : 0,
+              todayEntries: todayLog.length,
+              lastOkAt: lastOk ? lastOk.ts : 0,
+              lastOkCount: lastOk ? lastOk.out : 0,
+              lastErrAt: lastErr ? lastErr.ts : 0,
+              lastErrMsg: lastErr ? lastErr.msg : '',
+              matchOfficial: lastToday ? lastToday.matchOfficial === true : null,
+              failStreak: g.__dailyFailStreak || 0,
+              log
+            };
+          }
+        } catch {
+          // 注入失败不影响原始 status 响应
+        }
+        return originalJson(body);
+      }) as Response['json'];
+      next();
+    });
     this.app!.use(createWowRouter({
       resolveContext: createWowContextResolver(this.accountSessions, this.lxSourceManager, () => this.resolveAllowDownload()),
       onError: (error, request) => {
