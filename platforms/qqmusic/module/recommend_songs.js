@@ -5,7 +5,30 @@
 // 3) mid 集合校验通过后按官方顺序合并，登录态字段优先；旧接口多域名 + 重试；当日卡片 id 记忆兜底
 // 4) 整条流程异常重试，旧接口失败时退回登录态结果，绝不把两张不同歌单拼接
 const getPlaylist = require('./playlist_detail')
-const { globalCache } = require('../../../core/PlatformCache')
+
+// 当日官方歌单卡片 id 的模块级缓存（DO 单实例内存，TTL 6h）。
+// 不 require core/PlatformCache：该模块顶层会执行 startAutoCleanup -> setInterval，
+// 在 Cloudflare Workers 全局作用域被禁止（部署 code 10021），故这里用自带 Map 实现。
+const cardIdCache = new Map()
+const CARD_ID_TTL = 6 * 3600 * 1000
+function getCachedCardId(uin, dayTag) {
+  const key = String(uin || 0) + '|' + dayTag
+  const hit = cardIdCache.get(key)
+  if (!hit) return null
+  if (hit.expires <= Date.now()) { cardIdCache.delete(key); return null }
+  return hit.id
+}
+function setCachedCardId(uin, dayTag, id) {
+  const key = String(uin || 0) + '|' + dayTag
+  cardIdCache.set(key, { id, expires: Date.now() + CARD_ID_TTL })
+  if (cardIdCache.size > 64) {
+    const now = Date.now()
+    for (const [k, v] of cardIdCache) {
+      if (v.expires <= now) cardIdCache.delete(k)
+    }
+    if (cardIdCache.size > 64) cardIdCache.delete(cardIdCache.keys().next().value)
+  }
+}
 
 const beijingDayTag = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
 
@@ -133,7 +156,7 @@ async function dailyOnce(query, request) {
   const dayTag = beijingDayTag()
   if (!cardCandidates.length) {
     try {
-      const remembered = globalCache.get('qq', 'daily/cardid/' + dayTag, { uin: query.uin })
+      const remembered = getCachedCardId(query.uin, dayTag)
       if (remembered) cardCandidates.push({ id: remembered, title: '' })
     } catch (e) {}
   }
@@ -187,7 +210,7 @@ async function dailyOnce(query, request) {
   }
   if (tid === null || tid === undefined) tid = cardCandidates[0].id
   try {
-    globalCache.set('qq', 'daily/cardid/' + dayTag, { uin: query.uin }, tid, 6 * 3600 * 1000)
+    setCachedCardId(query.uin, dayTag, tid)
   } catch (e) {}
 
   let legacyN = 0
