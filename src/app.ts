@@ -371,8 +371,8 @@ class MultiPlatformServer {
             const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
             const todayLog = log.filter((x) => x.day === today);
             const lastToday = todayLog[todayLog.length - 1];
-            body.dailyDebug = (g.__dailyDebug || []).slice(-8);
-            body.dailyHealth = {
+            const dailyDebug = (g.__dailyDebug || []).slice(-8);
+            const dailyHealth = {
               today,
               todayOk: lastToday ? lastToday.ok : null,
               todayCount: lastToday ? lastToday.out : 0,
@@ -385,6 +385,13 @@ class MultiPlatformServer {
               failStreak: g.__dailyFailStreak || 0,
               log
             };
+            // 同时挂到 SDK 业务载荷 data 与响应顶层，兼容前端读取与 grep 自检
+            body.dailyDebug = dailyDebug;
+            body.dailyHealth = dailyHealth;
+            if (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) {
+              body.data.dailyDebug = dailyDebug;
+              body.data.dailyHealth = dailyHealth;
+            }
           }
         } catch {
           // 注入失败不影响原始 status 响应
